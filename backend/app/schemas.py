@@ -10,15 +10,22 @@ class StarterModuleOut(BaseModel):
 
 
 class RoomCreateRequest(BaseModel):
+    title: str = Field(default="Algorithm Study Session", max_length=100)
+    topic: str = Field(default="", max_length=180)
     module_id: str | None = None
-    guest_nickname: str = Field(default="Student", max_length=64)
+    guest_nickname: str = Field(default="", max_length=40)
+    is_anonymous: bool = False
 
 
 class RoomOut(BaseModel):
     invite_code: str
+    title: str = "Algorithm Study Session"
+    topic: str = ""
+    host_name: str = "Anonymous"
     module_id: str | None = None
     active_step: int = 0
     connected_peers: int = 0
+    created_at: str = ""
 
 
 class MentorHintRequest(BaseModel):
