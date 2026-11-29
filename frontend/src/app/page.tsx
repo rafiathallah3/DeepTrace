@@ -21,7 +21,9 @@ import {
 } from "lucide-react";
 import { DapEditor } from "@/components/DapEditor";
 import { FlowBlocks } from "@/components/FlowBlocks";
+import { FlowChart } from "@/components/FlowChart";
 import { MemoryCanvas } from "@/components/MemoryCanvas";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { runDapInWorker } from "@/lib/dapWorker";
 import type { TraceResult } from "@/types/trace";
 
@@ -189,8 +191,17 @@ endprogram`,
 ];
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const LAYOUT_STORAGE_KEY = "deeptrace:layout-sizes";
+const DEFAULT_EDITOR_PCT = 34;
+const DEFAULT_MEMORY_PCT = 56;
+const DEFAULT_OUTPUT_PX = 148;
+
+function clamp(val: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, val));
+}
 
 type ViewMode = "split" | "memory" | "flow";
+type FlowStyle = "flowchart" | "blocks";
 
 export default function HomePage() {
   const [modules, setModules] = useState<StarterModule[]>(FALLBACK_MODULES);
@@ -204,8 +215,71 @@ export default function HomePage() {
   const [trace, setTrace] = useState<TraceResult | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("split");
+  const [flowStyle, setFlowStyle] = useState<FlowStyle>("flowchart");
   const [status, setStatus] = useState<string>("Ready · WASM Sandbox");
   const [isRunning, setIsRunning] = useState(false);
+
+  // Resizable pane layout state (persisted in localStorage)
+  const [editorPct, setEditorPct] = useState<number>(DEFAULT_EDITOR_PCT);
+  const [memoryPct, setMemoryPct] = useState<number>(DEFAULT_MEMORY_PCT);
+  const [outputPx, setOutputPx] = useState<number>(DEFAULT_OUTPUT_PX);
+  const [layoutLoaded, setLayoutLoaded] = useState(false);
+  const mainWorkspaceRef = useRef<HTMLDivElement | null>(null);
+  const splitCanvasRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.editorPct === "number") {
+          setEditorPct(clamp(parsed.editorPct, 20, 62));
+        }
+        if (typeof parsed.memoryPct === "number") {
+          setMemoryPct(clamp(parsed.memoryPct, 22, 78));
+        }
+        if (typeof parsed.outputPx === "number") {
+          setOutputPx(clamp(parsed.outputPx, 84, 420));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    } finally {
+      setLayoutLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!layoutLoaded) return;
+    try {
+      window.localStorage.setItem(
+        LAYOUT_STORAGE_KEY,
+        JSON.stringify({ editorPct, memoryPct, outputPx })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [editorPct, memoryPct, outputPx, layoutLoaded]);
+
+  const handleResizeMain = useCallback((deltaPx: number) => {
+    const container = mainWorkspaceRef.current;
+    if (!container) return;
+    const width = container.getBoundingClientRect().width;
+    if (width <= 0) return;
+    setEditorPct((prev) => clamp(prev + (deltaPx / width) * 100, 20, 62));
+  }, []);
+
+  const handleResizeSplit = useCallback((deltaPx: number) => {
+    const container = splitCanvasRef.current;
+    if (!container) return;
+    const width = container.getBoundingClientRect().width;
+    if (width <= 0) return;
+    setMemoryPct((prev) => clamp(prev + (deltaPx / width) * 100, 22, 78));
+  }, []);
+
+  const handleResizeOutput = useCallback((deltaPx: number) => {
+    setOutputPx((prev) => clamp(prev - deltaPx, 84, 420));
+  }, []);
 
   // Study Room state
   const [roomCode, setRoomCode] = useState<string | null>(null);
@@ -504,11 +578,17 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Main Split Workspace */}
-      <div className="grid flex-1 grid-cols-1 gap-4 overflow-hidden p-4 lg:grid-cols-12">
-        {/* Left Pane: DAP Editor + Docked Output Console */}
-        <section className="flex flex-col gap-3 overflow-hidden lg:col-span-4">
-          <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      {/* Main Resizable Split Workspace */}
+      <div
+        ref={mainWorkspaceRef}
+        className="flex flex-1 flex-col gap-2 overflow-hidden p-3 lg:flex-row lg:gap-0"
+      >
+        {/* Left Pane: DAP Editor + Vertical Resizer + Docked Output Console */}
+        <section
+          style={{ flexBasis: `${editorPct}%` }}
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden lg:shrink-0 lg:grow-0"
+        >
+          <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-slate-700">
@@ -540,8 +620,18 @@ export default function HomePage() {
             </div>
           </div>
 
+          <ResizeHandle
+            direction="vertical"
+            onResize={handleResizeOutput}
+            onReset={() => setOutputPx(DEFAULT_OUTPUT_PX)}
+            ariaLabel="Resize editor and output console"
+          />
+
           {/* Docked Output Console */}
-          <div className="flex h-36 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div
+            style={{ height: `${outputPx}px` }}
+            className="flex shrink-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                 <Terminal className="h-3.5 w-3.5 text-indigo-600" />
@@ -568,8 +658,16 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Right Pane: 2-Column Visualization (Memory + Visual Flow Blocks) */}
-        <section className="flex flex-col gap-3 overflow-hidden lg:col-span-8">
+        <ResizeHandle
+          direction="horizontal"
+          onResize={handleResizeMain}
+          onReset={() => setEditorPct(DEFAULT_EDITOR_PCT)}
+          className="hidden lg:flex"
+          ariaLabel="Resize editor and visualizer"
+        />
+
+        {/* Right Pane: 2-Column Visualization (Memory + Flowchart / Flow Blocks) */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
           <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
             {/* View Mode Header */}
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2">
@@ -641,16 +739,22 @@ export default function HomePage() {
 
             {/* Split / Memory / Flow Canvas Area */}
             <div
-              className={`grid flex-1 overflow-hidden ${
-                viewMode === "split"
-                  ? "grid-cols-1 divide-y divide-slate-200 md:grid-cols-12 md:divide-x md:divide-y-0"
-                  : "grid-cols-1"
+              ref={splitCanvasRef}
+              className={`flex flex-1 overflow-hidden ${
+                viewMode === "split" ? "flex-col md:flex-row" : "flex-col"
               }`}
             >
               {(viewMode === "split" || viewMode === "memory") && (
                 <div
-                  className={`flex flex-col overflow-hidden ${
-                    viewMode === "split" ? "md:col-span-7" : ""
+                  style={
+                    viewMode === "split"
+                      ? { flexBasis: `${memoryPct}%` }
+                      : undefined
+                  }
+                  className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${
+                    viewMode === "split"
+                      ? "md:shrink-0 md:grow-0"
+                      : "flex-1"
                   }`}
                 >
                   {viewMode === "split" && (
@@ -664,23 +768,63 @@ export default function HomePage() {
                 </div>
               )}
 
+              {viewMode === "split" && (
+                <ResizeHandle
+                  direction="horizontal"
+                  onResize={handleResizeSplit}
+                  onReset={() => setMemoryPct(DEFAULT_MEMORY_PCT)}
+                  className="hidden bg-slate-50/60 md:flex"
+                  ariaLabel="Resize memory and flow panes"
+                />
+              )}
+
               {(viewMode === "split" || viewMode === "flow") && (
-                <div
-                  className={`flex flex-col overflow-hidden ${
-                    viewMode === "split" ? "md:col-span-5" : ""
-                  }`}
-                >
-                  {viewMode === "split" && (
-                    <div className="border-b border-slate-100 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-500">
-                      Visual Flow Blocks (Loops, Branches & Actions)
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-white px-3 py-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {flowStyle === "flowchart"
+                        ? "Execution Flowchart (ISO)"
+                        : "Visual Flow Blocks"}
+                    </span>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-100/80 p-0.5 text-[10px] font-semibold">
+                      <button
+                        onClick={() => setFlowStyle("flowchart")}
+                        className={`rounded px-2 py-0.5 transition ${
+                          flowStyle === "flowchart"
+                            ? "bg-white text-indigo-700 shadow-xs"
+                            : "text-slate-500 hover:text-slate-800"
+                        }`}
+                      >
+                        Flowchart
+                      </button>
+                      <button
+                        onClick={() => setFlowStyle("blocks")}
+                        className={`rounded px-2 py-0.5 transition ${
+                          flowStyle === "blocks"
+                            ? "bg-white text-indigo-700 shadow-xs"
+                            : "text-slate-500 hover:text-slate-800"
+                        }`}
+                      >
+                        Blocks
+                      </button>
                     </div>
-                  )}
+                  </div>
                   <div className="flex-1 overflow-hidden">
-                    <FlowBlocks
-                      source={code}
-                      step={currentStep}
-                      errorLine={trace?.errorLine}
-                    />
+                    {flowStyle === "flowchart" ? (
+                      <FlowChart
+                        source={code}
+                        steps={trace?.steps ?? []}
+                        currentStepIdx={stepIdx}
+                        errorLine={trace?.errorLine}
+                        onSelectStep={(idx) => updateStep(idx, true)}
+                      />
+                    ) : (
+                      <FlowBlocks
+                        source={code}
+                        step={currentStep}
+                        errorLine={trace?.errorLine}
+                      />
+                    )}
                   </div>
                 </div>
               )}
