@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deeptrace-postgres
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-deeptrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deeptrace}
+      POSTGRES_DB: ${POSTGRES_DB:-deeptrace}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - deeptrace_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deeptrace} -d ${POSTGRES_DB:-deeptrace}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  deeptrace_pgdata:

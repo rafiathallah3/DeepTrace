@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html,
+body {
+  height: 100%;
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+/* Custom active-line execution highlight in CodeMirror */
+.cm-exec-line {
+  background-color: rgba(79, 70, 229, 0.1) !important;
+  border-left: 3px solid #4f46e5;
+}
