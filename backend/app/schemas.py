@@ -28,6 +28,8 @@ class MentorHintRequest(BaseModel):
     next_frame: dict = Field(default_factory=dict)
     student_guess: str | None = None
     question: str | None = None
+    error_message: str | None = None
+    error_type: str | None = None
 
 
 class MentorHintResponse(BaseModel):

@@ -1,3 +1,4 @@
+import json
 import secrets
 from collections import defaultdict
 
@@ -7,9 +8,21 @@ from app.schemas import RoomCreateRequest, RoomOut
 
 router = APIRouter(tags=["rooms"])
 
-# In-memory room registry + WebSocket relay (backed by PostgreSQL persistence in Phase 3)
 _rooms: dict[str, dict] = {}
 _room_peers: dict[str, set[WebSocket]] = defaultdict(set)
+
+
+async def _broadcast_presence(code: str) -> None:
+    peers = _room_peers[code]
+    payload = json.dumps({"type": "presence", "peers": len(peers)})
+    stale: list[WebSocket] = []
+    for peer in list(peers):
+        try:
+            await peer.send_text(payload)
+        except Exception:
+            stale.append(peer)
+    for peer in stale:
+        peers.discard(peer)
 
 
 @router.post("/api/rooms", response_model=RoomOut)
@@ -44,7 +57,7 @@ async def get_room(invite_code: str) -> RoomOut:
 
 @router.websocket("/ws/rooms/{invite_code}")
 async def yjs_room_relay(websocket: WebSocket, invite_code: str) -> None:
-    """Lightweight Yjs CRDT binary/text relay for code buffer, cursors, and shared step index."""
+    """Relays Yjs CRDT binary updates and lightweight JSON presence/step-sync events."""
     code = invite_code.upper()
     if code not in _rooms:
         _rooms[code] = {"invite_code": code, "module_id": None, "active_step": 0}
@@ -52,6 +65,7 @@ async def yjs_room_relay(websocket: WebSocket, invite_code: str) -> None:
     await websocket.accept()
     peers = _room_peers[code]
     peers.add(websocket)
+    await _broadcast_presence(code)
 
     try:
         while True:
@@ -61,6 +75,14 @@ async def yjs_room_relay(websocket: WebSocket, invite_code: str) -> None:
 
             raw_bytes = message.get("bytes")
             raw_text = message.get("text")
+
+            if raw_text is not None:
+                try:
+                    parsed = json.loads(raw_text)
+                    if parsed.get("type") == "step" and isinstance(parsed.get("stepIdx"), int):
+                        _rooms[code]["active_step"] = parsed["stepIdx"]
+                except Exception:
+                    pass
 
             stale: list[WebSocket] = []
             for peer in list(peers):
@@ -80,3 +102,4 @@ async def yjs_room_relay(websocket: WebSocket, invite_code: str) -> None:
         pass
     finally:
         peers.discard(websocket)
+        await _broadcast_presence(code)

@@ -36,6 +36,9 @@ interface DapEditorProps {
   roomCode: string | null;
   activeLine: number | null;
   onChange: (code: string) => void;
+  onPeersChange?: (count: number) => void;
+  onRemoteStep?: (stepIdx: number) => void;
+  broadcastStepRef?: React.MutableRefObject<((stepIdx: number) => void) | null>;
 }
 
 export function DapEditor({
@@ -43,11 +46,18 @@ export function DapEditor({
   roomCode,
   activeLine,
   onChange,
+  onPeersChange,
+  onRemoteStep,
+  broadcastStepRef,
 }: DapEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onPeersRef = useRef(onPeersChange);
+  onPeersRef.current = onPeersChange;
+  const onRemoteStepRef = useRef(onRemoteStep);
+  onRemoteStepRef.current = onRemoteStep;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -69,6 +79,17 @@ export function DapEditor({
       ws.onmessage = (event) => {
         if (event.data instanceof ArrayBuffer) {
           Y.applyUpdate(ydoc, new Uint8Array(event.data), "remote");
+        } else if (typeof event.data === "string") {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "presence" && typeof msg.peers === "number") {
+              onPeersRef.current?.(msg.peers);
+            } else if (msg.type === "step" && typeof msg.stepIdx === "number") {
+              onRemoteStepRef.current?.(msg.stepIdx);
+            }
+          } catch {
+            // ignore non-JSON text
+          }
         }
       };
 
@@ -77,6 +98,16 @@ export function DapEditor({
           ws.send(update);
         }
       });
+
+      if (broadcastStepRef) {
+        broadcastStepRef.current = (stepIdx: number) => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "step", stepIdx }));
+          }
+        };
+      }
+    } else if (broadcastStepRef) {
+      broadcastStepRef.current = null;
     }
 
     const updateListener = EditorView.updateListener.of((update) => {
@@ -138,9 +169,10 @@ export function DapEditor({
       view.destroy();
       viewRef.current = null;
       if (ws) ws.close();
+      if (broadcastStepRef) broadcastStepRef.current = null;
       ydoc.destroy();
     };
-  }, [roomCode, initialCode]);
+  }, [roomCode, initialCode, broadcastStepRef]);
 
   useEffect(() => {
     const view = viewRef.current;
