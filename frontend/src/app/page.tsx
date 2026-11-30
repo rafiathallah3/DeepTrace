@@ -16,6 +16,7 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Target,
   Terminal,
   User,
   Users,
@@ -407,13 +408,27 @@ export default function HomePage() {
     });
   }, []);
 
-  // Socratic Mentor state (auto-triggered on errors / infinite loops)
+  // Socratic Mentor state (auto-triggered on errors / infinite loops / wrong predictions)
   const [mentorOpen, setMentorOpen] = useState(false);
   const [mentorTriggerLabel, setMentorTriggerLabel] = useState<string | null>(
     null
   );
   const [mentorHint, setMentorHint] = useState<string | null>(null);
   const [isLoadingHint, setIsLoadingHint] = useState(false);
+
+  // Guided State Prediction state
+  const [predictMode, setPredictMode] = useState(false);
+  const [pendingPrediction, setPendingPrediction] = useState<{
+    targetStepIdx: number;
+    line: number;
+    varName: string;
+    expectedValue: string;
+  } | null>(null);
+  const [predictionInput, setPredictionInput] = useState("");
+  const [predictionFeedback, setPredictionFeedback] = useState<{
+    kind: "correct" | "wrong";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     fetch(`${API_URL}/api/modules`)
@@ -431,6 +446,7 @@ export default function HomePage() {
 
   const updateStep = useCallback((nextIdx: number, broadcast = true) => {
     setStepIdx(nextIdx);
+    setPendingPrediction(null);
     if (broadcast && broadcastStepRef.current) {
       broadcastStepRef.current(nextIdx);
     }
@@ -443,6 +459,7 @@ export default function HomePage() {
       errorMessage?: string;
       errorType?: string;
       triggerLabel?: string;
+      studentGuess?: string;
       currentFrame?: Record<string, string>;
       nextFrame?: Record<string, string>;
     }) => {
@@ -459,6 +476,7 @@ export default function HomePage() {
             current_frame: opts?.currentFrame ?? currentStep?.locals ?? {},
             next_frame:
               opts?.nextFrame ?? trace?.steps[stepIdx + 1]?.locals ?? {},
+            student_guess: opts?.studentGuess,
             error_message: opts?.errorMessage,
             error_type: opts?.errorType,
           }),
@@ -479,6 +497,92 @@ export default function HomePage() {
       }
     },
     [code, currentStep, stepIdx, trace]
+  );
+
+  const findPredictionTarget = useCallback(
+    (
+      cur: TraceResult["steps"][number],
+      next: TraceResult["steps"][number]
+    ): { varName: string; expectedValue: string } | null => {
+      for (const [key, nextVal] of Object.entries(next.locals)) {
+        if (key === "return" || nextVal === "null") continue;
+        if (cur.locals[key] !== nextVal) {
+          return { varName: key, expectedValue: nextVal };
+        }
+      }
+      const prevHeap = new Map(cur.heap.map((h) => [h.id, h]));
+      for (const node of next.heap) {
+        const old = prevHeap.get(node.id);
+        for (const [field, val] of Object.entries(node.data)) {
+          if (val !== "?" && old?.data[field] !== val) {
+            return { varName: `${node.label}->${field}`, expectedValue: val };
+          }
+        }
+        if (old && node.next && old.next !== node.next) {
+          return { varName: `${node.label}->next`, expectedValue: node.next };
+        }
+      }
+      return null;
+    },
+    []
+  );
+
+  const handleStepForward = useCallback(() => {
+    if (!trace || stepIdx >= trace.steps.length - 1) return;
+    const nextIdx = stepIdx + 1;
+    if (predictMode) {
+      const target = findPredictionTarget(
+        trace.steps[stepIdx],
+        trace.steps[nextIdx]
+      );
+      if (target) {
+        setPendingPrediction({
+          targetStepIdx: nextIdx,
+          line: trace.steps[nextIdx].line,
+          varName: target.varName,
+          expectedValue: target.expectedValue,
+        });
+        setPredictionInput("");
+        setPredictionFeedback(null);
+        return;
+      }
+    }
+    setPredictionFeedback(null);
+    updateStep(nextIdx);
+  }, [findPredictionTarget, predictMode, stepIdx, trace, updateStep]);
+
+  const handleCheckPrediction = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!pendingPrediction) return;
+      const guess = predictionInput.trim();
+      if (!guess) return;
+      const expected = pendingPrediction.expectedValue.trim();
+      if (guess.toLowerCase() === expected.toLowerCase()) {
+        setPredictionFeedback({
+          kind: "correct",
+          message: `Correct! ${pendingPrediction.varName} becomes ${expected}.`,
+        });
+        const nextIdx = pendingPrediction.targetStepIdx;
+        setPendingPrediction(null);
+        setPredictionInput("");
+        updateStep(nextIdx);
+      } else {
+        setPredictionFeedback({
+          kind: "wrong",
+          message: `Not quite — try again or use the Socratic hint below.`,
+        });
+        requestMentorHint({
+          triggerLabel: "Prediction Hint",
+          line: pendingPrediction.line,
+          studentGuess: `${pendingPrediction.varName} = ${guess}`,
+          currentFrame: trace?.steps[stepIdx]?.locals ?? {},
+          nextFrame:
+            trace?.steps[pendingPrediction.targetStepIdx]?.locals ?? {},
+        });
+      }
+    },
+    [pendingPrediction, predictionInput, requestMentorHint, stepIdx, trace, updateStep]
   );
 
   function handleSelectModule(moduleId: string) {
@@ -766,6 +870,29 @@ export default function HomePage() {
               )}
             </button>
           )}
+
+          {/* Guided State Prediction Mode Toggle */}
+          <button
+            onClick={() => {
+              setPredictMode((prev) => {
+                const next = !prev;
+                if (!next) {
+                  setPendingPrediction(null);
+                  setPredictionFeedback(null);
+                }
+                return next;
+              });
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              predictMode
+                ? "border-amber-300 bg-amber-50 text-amber-800 shadow-xs"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+            title="Toggle Guided State Prediction before stepping"
+          >
+            <Target className="h-3.5 w-3.5" />
+            <span>{predictMode ? "Predict: ON" : "Predict"}</span>
+          </button>
 
           {/* Optional Manual Mentor Trigger */}
           <button
@@ -1067,14 +1194,10 @@ export default function HomePage() {
                   <SkipBack className="h-3.5 w-3.5" />
                 </button>
                 <button
-                  onClick={() =>
-                    updateStep(
-                      trace ? Math.min(trace.steps.length - 1, stepIdx + 1) : 0
-                    )
-                  }
+                  onClick={handleStepForward}
                   disabled={!trace || stepIdx >= trace.steps.length - 1}
                   className="rounded-lg border border-slate-200 p-1.5 text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
-                  title="Next step"
+                  title={predictMode ? "Predict & step forward" : "Next step"}
                 >
                   <SkipForward className="h-3.5 w-3.5" />
                 </button>
@@ -1097,6 +1220,98 @@ export default function HomePage() {
               </span>
             </div>
           </div>
+
+          {/* Guided State Prediction Card */}
+          {(pendingPrediction || predictionFeedback) && (
+            <div className="rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50/90 via-white to-white p-3.5 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white">
+                    <Target className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-900">
+                        Guided State Prediction
+                      </span>
+                      {pendingPrediction && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800">
+                          Line {pendingPrediction.line}
+                        </span>
+                      )}
+                    </div>
+
+                    {pendingPrediction && (
+                      <>
+                        <p className="mt-1 text-xs text-slate-700">
+                          Before Step {pendingPrediction.targetStepIdx + 1} runs,
+                          what will{" "}
+                          <code className="rounded bg-amber-100/80 px-1.5 py-0.5 font-mono font-semibold text-amber-950">
+                            {pendingPrediction.varName}
+                          </code>{" "}
+                          become?
+                        </p>
+                        <form
+                          onSubmit={handleCheckPrediction}
+                          className="mt-2 flex flex-wrap items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={predictionInput}
+                            onChange={(e) => setPredictionInput(e.target.value)}
+                            placeholder="Type predicted value (e.g. 100, NIL, 0x100)..."
+                            autoFocus
+                            className="w-56 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-600"
+                          >
+                            Check Guess
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextIdx = pendingPrediction.targetStepIdx;
+                              setPendingPrediction(null);
+                              setPredictionFeedback(null);
+                              updateStep(nextIdx);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                          >
+                            Skip & Step
+                          </button>
+                        </form>
+                      </>
+                    )}
+
+                    {predictionFeedback && (
+                      <p
+                        className={`mt-1.5 text-xs font-medium ${
+                          predictionFeedback.kind === "correct"
+                            ? "text-emerald-700"
+                            : "text-rose-600"
+                        }`}
+                      >
+                        {predictionFeedback.message}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setPendingPrediction(null);
+                    setPredictionFeedback(null);
+                  }}
+                  className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                  title="Dismiss prediction"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Smart Auto-Triggered Socratic AI Mentor Card */}
           {mentorOpen && (
