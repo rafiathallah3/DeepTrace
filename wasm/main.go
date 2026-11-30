@@ -49,7 +49,7 @@ type Val struct {
 func (v Val) Format() string {
 	switch v.Kind {
 	case "uninit":
-		return "uninitialized"
+		return "null"
 	case "int":
 		return strconv.Itoa(v.Int)
 	case "bool":
@@ -256,6 +256,7 @@ func (vm *VM) parseMainDictionary() (map[string]Val, map[string]string, int) {
 				parts := strings.SplitN(t, ":", 2)
 				namesPart := parts[0]
 				typePart := strings.TrimSpace(parts[1])
+				var added []string
 				for _, rawName := range strings.Split(namesPart, ",") {
 					vName := strings.TrimSpace(rawName)
 					if vName == "" {
@@ -263,6 +264,10 @@ func (vm *VM) parseMainDictionary() (map[string]Val, map[string]string, int) {
 					}
 					types[vName] = typePart
 					env[vName] = Val{Kind: "uninit"}
+					added = append(added, vName)
+				}
+				if len(added) > 0 {
+					vm.snapshot(i, "main", "init", fmt.Sprintf("Declare %s : %s (null)", strings.Join(added, ", "), typePart), env, types)
 				}
 			}
 		}
@@ -403,8 +408,8 @@ func (vm *VM) evalExpr(line int, expr string, env map[string]Val, types map[stri
 		return vm.evalExpr(line, expr[1:len(expr)-1], env, types, frame)
 	}
 
-	if strings.Contains(expr, "^.") {
-		parts := strings.SplitN(expr, "^.", 2)
+	if strings.Contains(expr, "->") {
+		parts := strings.SplitN(expr, "->", 2)
 		ptrVar := strings.TrimSpace(parts[0])
 		field := strings.TrimSpace(parts[1])
 		if !vm.checkDeclared(line, ptrVar, env, frame) {
@@ -462,6 +467,9 @@ func (vm *VM) evalExpr(line int, expr string, env map[string]Val, types map[stri
 			if len(fn.Params) > 0 {
 				callLabel = fmt.Sprintf("%s(%s=%s)", fnName, fn.Params[0], childEnv[fn.Params[0]].Format())
 			}
+			if !vm.snapshot(line, frame, "call", "call "+callLabel, env, types) {
+				return Val{}
+			}
 			ret, _ := vm.execBlock(fn.StartLine, fn.EndLine, callLabel, childEnv, childTypes)
 			return ret
 		}
@@ -490,7 +498,7 @@ func findTopLevelOp(s, op string) int {
 			if op == "<" && i+1 < len(s) && (s[i+1] == '-' || s[i+1] == '=') {
 				continue
 			}
-			if op == ">" && i+1 < len(s) && s[i+1] == '=' {
+			if op == ">" && ((i+1 < len(s) && s[i+1] == '=') || (i > 0 && s[i-1] == '-')) {
 				continue
 			}
 			return i
@@ -509,6 +517,9 @@ func findTopLevelOpRight(s, op string) int {
 			depth--
 		}
 		if depth == 0 && s[i:i+len(op)] == op {
+			if op == "-" && i+1 < len(s) && s[i+1] == '>' {
+				continue
+			}
 			if (op == "div" || op == "mod") && (i == 0 || s[i-1] != ' ' || i+len(op) >= len(s) || s[i+len(op)] != ' ') {
 				continue
 			}
@@ -744,8 +755,8 @@ func (vm *VM) execBlock(start, end int, frame string, env map[string]Val, types 
 				return Val{}, false
 			}
 
-			if strings.Contains(lhs, "^.") {
-				pParts := strings.SplitN(lhs, "^.", 2)
+			if strings.Contains(lhs, "->") {
+				pParts := strings.SplitN(lhs, "->", 2)
 				ptrVar := strings.TrimSpace(pParts[0])
 				field := strings.TrimSpace(pParts[1])
 				if !vm.checkDeclared(i, ptrVar, env, frame) {
@@ -800,12 +811,7 @@ func runDapTrace(_ js.Value, args []js.Value) any {
 
 	vm := newVM(source, maxSteps)
 	vm.parseFunctions()
-	env, types, dictLine := vm.parseMainDictionary()
-
-	// Emit initial memory allocation step from dictionary/kamus
-	if dictLine >= 0 && len(env) > 0 {
-		vm.snapshot(dictLine, "main", "init", "Declared dictionary variables", env, types)
-	}
+	env, types, _ := vm.parseMainDictionary()
 
 	algStart := 0
 	inFunc := false

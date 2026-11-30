@@ -55,7 +55,7 @@ function StackFrameNode({ data }: NodeProps<Node<StackNodeData>>) {
             const varType = data.localTypes[key] || "";
             const isPtr = val.startsWith("0x");
             const isNil = val === "NIL";
-            const isUninit = val === "uninitialized";
+            const isUninit = val === "null" || val === "uninitialized";
             return (
               <div
                 key={key}

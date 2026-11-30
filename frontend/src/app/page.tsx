@@ -60,19 +60,19 @@ algorithm
     allocate(nodeA)
     allocate(nodeB)
     allocate(nodeC)
-    nodeA^.info <- 10
-    nodeB^.info <- 20
-    nodeC^.info <- 30
-    nodeA^.next <- nodeB
-    nodeB^.next <- nodeC
-    nodeC^.next <- NIL
+    nodeA->info <- 10
+    nodeB->info <- 20
+    nodeC->info <- 30
+    nodeA->next <- nodeB
+    nodeB->next <- nodeC
+    nodeC->next <- NIL
     head <- nodeA
 
     {{ Traverse and print each node }}
     curr <- head
     while curr != NIL do
-        print curr^.info
-        curr <- curr^.next
+        print curr->info
+        curr <- curr->next
     endwhile
 endprogram`,
   },
@@ -137,20 +137,20 @@ algorithm
     {{ Push 100 then 200 onto linked stack }}
     top <- NIL
     allocate(n1)
-    n1^.info <- 100
-    n1^.next <- top
+    n1->info <- 100
+    n1->next <- top
     top <- n1
 
     allocate(n2)
-    n2^.info <- 200
-    n2^.next <- top
+    n2->info <- 200
+    n2->next <- top
     top <- n2
-    print top^.info
+    print top->info
 
     {{ Pop top element }}
     popped <- top
-    top <- top^.next
-    print top^.info
+    top <- top->next
+    print top->info
 endprogram`,
   },
   {

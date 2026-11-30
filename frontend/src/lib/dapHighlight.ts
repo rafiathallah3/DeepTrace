@@ -100,8 +100,12 @@ function buildDapDecorations(view: EditorView): DecorationSet {
           continue;
         }
 
-        // Pointer dereference ^.field
-        if (text[i] === "^" && text[i + 1] === ".") {
+        // Pointer dereference ->field (identifier immediately following ->)
+        if (
+          text[i] === "-" &&
+          text[i + 1] === ">" &&
+          /[A-Za-z_]/.test(text[i + 2] ?? "")
+        ) {
           builder.add(line.from + i, line.from + i + 2, marks.operator);
           i += 2;
           let j = i;
